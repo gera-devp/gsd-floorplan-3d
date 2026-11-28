@@ -1,0 +1,6 @@
+{
+  "name": "GSD Floorplan 3D",
+  "filename": "gsd-floorplan-3d.js",
+  "render_readme": true,
+  "homeassistant": "2024.8.0"
+}

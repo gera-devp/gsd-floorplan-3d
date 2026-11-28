@@ -1,0 +1,37 @@
+# GSD Floorplan 3D — example card. The easiest way to make yours is the visual
+# editor: Edit card → "Design floor plan". This shows the shape of the config.
+type: custom:gsd-floorplan-3d
+title: Home
+height: 560
+background: navy
+night_mode: auto
+entities:
+  master: input_boolean.house_power    # optional: devices with master: true lock while it's off
+layout:
+  name: Small flat
+  wall_height: 1.1
+  wall_thickness: 10
+  rooms:
+    - { name: Living, x: 0, y: 0, w: 500, h: 400, floor: tile, color: "#d5c9b3", tile: 60 }
+    - { name: Bedroom, x: 500, y: 0, w: 350, h: 400, floor: wood, color: "#8a5a36" }
+  walls:
+    - [0, 0, 850, 0]
+    - [850, 0, 850, 400]
+    - [850, 400, 0, 400]
+    - [0, 400, 0, 0]
+    - [500, 0, 500, 400]
+  openings:
+    - { type: door, x: 250, y: 400, w: 100 }
+    - { type: door, x: 500, y: 300, w: 90 }
+    - { type: window, x: 675, y: 0, w: 140 }
+  items:
+    - { type: sofa, id: sofa, x: 250, y: 351, rot: 180, w: 240 }
+    - { type: tv_unit, id: tv_unit, x: 250, y: 18 }
+    - { type: tv, id: tv, name: TV, x: 250, y: 18, entity: media_player.living_room_tv }
+    - { type: ceiling_light, id: living_light, name: Living light, x: 250, y: 200, entity: light.living_room }
+    - { type: fan, id: living_fan, name: Fan, x: 150, y: 200, entity: fan.living_room }
+    - { type: bed, id: bed, x: 675, y: 100 }
+    - { type: ceiling_light, id: bedroom_light, name: Bedroom light, x: 675, y: 260, entity: light.bedroom }
+    - { type: ac, id: bedroom_ac, name: Bedroom AC, x: 845, y: 260, rot: 90, entity: climate.bedroom }
+    - { type: motion, id: hall_motion, name: Motion, x: 495, y: 120, rot: 90, link: living_light, entity: binary_sensor.living_motion }
+    - { type: contact, id: front_door, name: Front door, x: 320, y: 405, entity: binary_sensor.front_door }

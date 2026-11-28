@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GSD Floorplan 3D — live demo</title>
+<style>
+  :root { --card-background-color: #1c1c1e; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(120% 80% at 20% 0%, #0f2240 0%, #060d18 60%); color: rgba(255,255,255,0.88); min-height: 100vh;
+    font: 14px/1.5 -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  main { max-width: 1100px; margin: 0 auto; padding: 22px 16px 40px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  p { margin: 0 0 14px; color: rgba(255,255,255,0.6); }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 14px; }
+  button, a.btn { font: 600 13px inherit; font-family: inherit; color: #fff; background: #2f6fe0; border: 1px solid #5d8fff; border-radius: 20px; padding: 8px 16px; cursor: pointer; text-decoration: none; }
+  button.ghost, a.ghost { background: #1b2840; border-color: rgba(255,255,255,0.12); }
+  code { font: 12px ui-monospace, monospace; background: rgba(255,255,255,0.08); padding: 1px 5px; border-radius: 4px; }
+  #err { color: #ff9b9b; }
+</style>
+</head>
+<body>
+<main>
+  <h1>GSD Floorplan 3D</h1>
+  <p>A Home Assistant card that shows your floor plan in 3D with live devices. This page runs the real card with made-up states — tap devices to toggle them, drag to rotate, pinch or scroll to zoom.</p>
+  <div class="bar">
+    <button id="design">✏️ Open the floor-plan designer</button>
+    <button id="reset" class="ghost">Reset to the sample</button>
+    <a class="btn ghost" href="https://github.com/gera-devp/gsd-floorplan-3d">GitHub · install</a>
+  </div>
+  <div id="host"></div>
+  <p id="err"></p>
+  <p>In Home Assistant the designer opens from <code>Edit card → Design floor plan</code>, and every device gets an entity picker.</p>
+</main>
+<script type="module">
+const sources = ['../dist/gsd-floorplan-3d.js', 'https://cdn.jsdelivr.net/gh/gera-devp/gsd-floorplan-3d@main/dist/gsd-floorplan-3d.js'];
+let ok = false;
+for (const src of sources) { try { await import(src); ok = true; break; } catch (e) { /* try the next one */ } }
+if (!ok) document.getElementById('err').textContent = 'Could not load the card.';
+const hass = { states: {}, callService: () => Promise.resolve(), connection: null };
+const card = document.createElement('gsd-floorplan-3d');
+let cfg = { type: 'custom:gsd-floorplan-3d', title: 'Home', height: Math.max(460, Math.min(680, innerHeight - 220)), remember_view: 'off', night_mode: 'night' };
+let saved = null;
+try { saved = JSON.parse(localStorage.getItem('gsd-fp3d-demo-layout') || 'null'); } catch (e) { /* no storage */ }
+if (saved) cfg = Object.assign({}, cfg, { layout: saved, demo: true });
+card.setConfig(cfg);
+document.getElementById('host').appendChild(card);
+card.hass = hass;
+document.getElementById('design').onclick = () => {
+  const dz = document.createElement('gsd-floorplan-3d-designer');
+  document.body.appendChild(dz);
+  dz.open({ layout: cfg.layout || null, hass, config: cfg, modal: true,
+    onSave: (L) => { cfg = Object.assign({}, cfg, { layout: L, demo: true }); card.setConfig(cfg); try { localStorage.setItem('gsd-fp3d-demo-layout', JSON.stringify(L)); } catch (e) { /* no storage */ } },
+    onClose: () => dz.remove() });
+};
+document.getElementById('reset').onclick = () => { try { localStorage.removeItem('gsd-fp3d-demo-layout'); } catch (e) { /* */ } location.reload(); };
+</script>
+</body>
+</html>

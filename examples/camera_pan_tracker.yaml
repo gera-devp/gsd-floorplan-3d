@@ -1,0 +1,175 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# CAMERA PAN TRACKER — shared pan/tilt position for Tapo cameras (example: two)
+# Rename tapo_1 / tapo_2 to match your Tapo Control entities (button.<name>_move_left …).
+#
+# Tapo Control gives move buttons, a "movement angle" and presets, but no
+# entity that says where the camera is pointing. This package keeps
+#   input_number.tapo_1_pan / tapo_1_tilt / tapo_2_pan / tapo_2_tilt
+# in step with every move-button press and preset selection — from any
+# dashboard, the phone app or an automation — so the 3D floorplan's cameras
+# point the same way on every screen.
+#
+# Install: copy to /config/packages/camera_pan_tracker.yaml. configuration.yaml needs
+#   homeassistant:
+#     packages: !include_dir_named packages
+# (add that line to your EXISTING homeassistant: block — a second
+#  homeassistant: key silently overwrites the first). Then restart HA.
+#
+# Calibrate: press the camera's home / Viewpoint 1 button once — the camera
+# goes home and both helpers become 0. Do the same if a camera was moved in
+# the Tapo app (moves made there can't be seen by Home Assistant).
+#   pan:  + = right, − = left (±180)   tilt: + = up, − = down (±90)   degrees
+# A brand-new helper starts at its minimum (−200 / −100). That means "not set
+# yet": the tracker and the card treat it as 0, and HA start-up zeroes it.
+# ─────────────────────────────────────────────────────────────────────────────
+input_number:
+  tapo_1_pan:
+    name: Tapo 1 pan
+    min: -200
+    max: 200
+    step: 1
+    mode: box
+    unit_of_measurement: "°"
+    icon: mdi:pan-horizontal
+  tapo_1_tilt:
+    name: Tapo 1 tilt
+    min: -100
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "°"
+    icon: mdi:pan-vertical
+  tapo_2_pan:
+    name: Tapo 2 pan
+    min: -200
+    max: 200
+    step: 1
+    mode: box
+    unit_of_measurement: "°"
+    icon: mdi:pan-horizontal
+  tapo_2_tilt:
+    name: Tapo 2 tilt
+    min: -100
+    max: 100
+    step: 1
+    mode: box
+    unit_of_measurement: "°"
+    icon: mdi:pan-vertical
+
+automation:
+  - id: camera_pan_tracker
+    alias: Camera pan tracker
+    description: Keeps input_number.tapo_N_pan / _tilt in step with the Tapo move buttons and presets
+    mode: queued
+    max: 30
+    triggers:
+      # A Tapo move button's state is the time it was last pressed.
+      - trigger: state
+        entity_id:
+          - button.tapo_1_move_left
+          - button.tapo_1_move_right
+          - button.tapo_1_move_up
+          - button.tapo_1_move_down
+          - button.tapo_2_move_left
+          - button.tapo_2_move_right
+          - button.tapo_2_move_up
+          - button.tapo_2_move_down
+        to: ~
+        id: move
+      # Presets: catch the select_option call itself (picking the same preset
+      # twice doesn't change the select's state).
+      - trigger: event
+        event_type: call_service
+        event_data:
+          domain: select
+          service: select_option
+        id: preset
+      - trigger: homeassistant
+        event: start
+        id: init
+    variables:
+      # Where each preset points, relative to Viewpoint 1. Add your other presets here.
+      presets:
+        tapo_1:
+          Viewpoint 1: { pan: 0, tilt: 0 }
+        tapo_2:
+          Viewpoint 1: { pan: 0, tilt: 0 }
+    actions:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: >
+                  {{ trigger.id == 'move' and trigger.from_state is not none
+                     and trigger.from_state.state != 'unavailable'
+                     and trigger.to_state.state not in ['unavailable', 'unknown'] }}
+            sequence:
+              - variables:
+                  obj: "{{ trigger.entity_id.split('.')[1] }}"
+                  cam: "{{ obj.split('_move_')[0] }}"
+                  dirn: "{{ obj.split('_move_')[1] }}"
+                  axis: "{{ 'pan' if dirn in ['left', 'right'] else 'tilt' }}"
+                  sign: "{{ 1 if dirn in ['right', 'up'] else -1 }}"
+                  step: "{{ states('number.' ~ cam ~ '_movement_angle') | float(15) }}"
+                  helper: "input_number.{{ cam }}_{{ axis }}"
+                  lim: "{{ 180 if axis == 'pan' else 90 }}"
+              - action: input_number.set_value
+                target:
+                  entity_id: "{{ helper }}"
+                data:
+                  value: >
+                    {% set base = states(helper) | float(0) %}
+                    {% set base = 0 if base < -lim - 5 else base %}
+                    {{ [[base + sign * step, -lim] | max, lim] | min }}
+          - conditions:
+              - condition: template
+                value_template: "{{ trigger.id == 'preset' }}"
+            sequence:
+              - variables:
+                  sd: "{{ trigger.event.data.service_data | default({}, true) }}"
+                  ids: >
+                    {% set e = sd.get('entity_id', []) %}
+                    {{ [e] if e is string else e | list }}
+                  opt: "{{ sd.get('option', '') }}"
+              - repeat:
+                  for_each: "{{ ids | select('search', 'tapo_[12]_move_to_preset$') | list }}"
+                  sequence:
+                    - variables:
+                        cam: "{{ repeat.item.split('.')[1] | replace('_move_to_preset', '') }}"
+                        p: "{{ presets.get(cam, {}).get(opt) }}"
+                    - if:
+                        - condition: template
+                          value_template: "{{ p is mapping }}"
+                      then:
+                        - action: input_number.set_value
+                          target:
+                            entity_id: "input_number.{{ cam }}_pan"
+                          data:
+                            value: "{{ p.pan | float(0) }}"
+                        - action: input_number.set_value
+                          target:
+                            entity_id: "input_number.{{ cam }}_tilt"
+                          data:
+                            value: "{{ p.tilt | float(0) }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ trigger.id == 'init' }}"
+            sequence:
+              # zero any helper that has never been set (still at its minimum)
+              - repeat:
+                  for_each:
+                    - input_number.tapo_1_pan
+                    - input_number.tapo_1_tilt
+                    - input_number.tapo_2_pan
+                    - input_number.tapo_2_tilt
+                  sequence:
+                    - if:
+                        - condition: template
+                          value_template: >
+                            {% set lim = 180 if repeat.item.endswith('_pan') else 90 %}
+                            {{ states(repeat.item) | float(0) < -lim - 5 }}
+                      then:
+                        - action: input_number.set_value
+                          target:
+                            entity_id: "{{ repeat.item }}"
+                          data:
+                            value: 0

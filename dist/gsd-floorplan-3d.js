@@ -22,7 +22,7 @@
  * back to cdn.jsdelivr.net.
  * ──────────────────────────────────────────────────────────────────────────── */
 
-const VERSION = '13.0.1';
+const VERSION = '13.0.2';
 const TAG = 'gsd-floorplan-3d';
 const LEGACY_TAGS = ['gsd-floorplan-3d-v12'];
 const THREE_CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
@@ -177,9 +177,18 @@ const BLANK_LAYOUT = { name: 'My home', scale: 100, wall_height: 1.1, wall_thick
   rooms: [{ name: 'Room', x: 0, y: 0, w: 500, h: 400, floor: 'tile', color: '#d5c9b3', tile: 60, grout: '#c3b7a0' }],
   walls: [[0, 0, 500, 0], [500, 0, 500, 400], [500, 400, 0, 400], [0, 400, 0, 0]], openings: [{ type: 'door', x: 250, y: 400, w: 90 }], items: [] };
 
+// Home Assistant reads YAML 1.1, where a bare `y` means "yes": `y: 50` arrives
+// as { true: 50 }. Put it back (also `n` → false, though the plan doesn't use n).
+function fixYaml11(L) {
+  const fix = (o) => { if (o && typeof o === 'object' && !Array.isArray(o) && o.y == null && o['true'] != null) { o.y = o['true']; delete o['true']; } return o; };
+  for (const k of ['rooms', 'openings', 'items']) if (Array.isArray(L[k])) L[k].forEach(fix);
+  fix(L.image);
+  return L;
+}
+
 // Normalise a layout from the config: defaults, ids, legacy names.
 function normLayout(src) {
-  const L = Object.assign({ scale: 100, wall_height: 1.1, wall_thickness: 10, rooms: [], walls: [], openings: [], items: [] }, deep(src || SAMPLE_LAYOUT));
+  const L = fixYaml11(Object.assign({ scale: 100, wall_height: 1.1, wall_thickness: 10, rooms: [], walls: [], openings: [], items: [] }, deep(src || SAMPLE_LAYOUT)));
   L.scale = +L.scale > 0 ? +L.scale : 100;
   L.rooms = (L.rooms || []).filter((r) => r && (Array.isArray(r.points) ? r.points.length >= 3 : r.w > 0 && r.h > 0));
   L.walls = (L.walls || []).map((w) => (Array.isArray(w) ? w : [w.x1, w.y1, w.x2, w.y2]).map(Number)).filter((w) => w.length === 4 && w.every((n) => !isNaN(n)));
@@ -2862,6 +2871,7 @@ class GsdFloorplanDesigner extends HTMLElement {
   _clean(L) {
     L = Object.assign({ name: 'My home', scale: 100, wall_height: 1.1, wall_thickness: 10 }, L || {});
     for (const k of ['rooms', 'walls', 'openings', 'items']) if (!Array.isArray(L[k])) L[k] = [];
+    fixYaml11(L);
     L.walls = L.walls.map((w) => (Array.isArray(w) ? w.map(Number) : [w.x1, w.y1, w.x2, w.y2].map(Number)));
     L.items = L.items.filter((it) => it && typeOf(it.type)).map((it) => Object.assign({}, it, { type: typeOf(it.type) }));
     const used = new Set();

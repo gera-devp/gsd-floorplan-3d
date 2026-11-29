@@ -22,7 +22,7 @@
  * back to cdn.jsdelivr.net.
  * ──────────────────────────────────────────────────────────────────────────── */
 
-const VERSION = '13.0.0';
+const VERSION = '13.0.1';
 const TAG = 'gsd-floorplan-3d';
 const LEGACY_TAGS = ['gsd-floorplan-3d-v12'];
 const THREE_CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
@@ -487,19 +487,27 @@ class GsdFloorplan3d extends HTMLElement {
     this._chipEls = {};
     sr.querySelectorAll('.chip').forEach((c) => (this._chipEls[c.dataset.a] = c));
 
-    loadThree(this._cfg.three_url).then((THREE) => {
-      this.T = THREE;
-      this._msgEl.remove();
-      this._build();
-      this._builtSig = this._modelSig();
-      this._built = true;
-      this._applyStates(true);
-      this._subscribePresets();
-      if (this.isConnected) this._start();
-    }).catch((err) => {
-      this._msgEl.textContent = 'Could not load Three.js from ' + this._cfg.three_url + ' — ' + err;
+    // never fail silently: whatever goes wrong is written on the card
+    const fail = (what, err) => {
+      console.error('gsd-floorplan-3d v' + VERSION + ': ' + what, err);
+      this._msgEl.textContent = what + ' — ' + ((err && err.message) || err) + ' (card v' + VERSION + ')';
+      if (!this._msgEl.isConnected) this._root.appendChild(this._msgEl);
       this._initing = false;
-    });
+    };
+    const url = this._cfg.three_url || 'auto';
+    const timeout = new Promise((res, rej) => setTimeout(() => rej(new Error('timed out after 25 s')), 25000));
+    Promise.race([loadThree(url), timeout]).then((THREE) => {
+      this.T = THREE;
+      try {
+        this._build();
+        this._builtSig = this._modelSig();
+        this._built = true;
+        this._msgEl.remove();
+        this._applyStates(true);
+        this._subscribePresets();
+        if (this.isConnected) this._start();
+      } catch (err) { fail('Could not build the 3D model', err); }
+    }).catch((err) => fail('Could not load Three.js (' + (url === 'auto' ? 'three.module.min.js next to the card, then cdn.jsdelivr.net' : url) + ')', err));
   }
 
   // ───────────────────────────────────────────── scene
@@ -2042,7 +2050,8 @@ class GsdFloorplan3d extends HTMLElement {
       const dev = this._dev[k];
       const s = this._st(k);
       dev.linked = !!s;
-      dev.update && dev.update(s);
+      try { if (dev.update) dev.update(s); }
+      catch (err) { if (!dev.err) console.error('gsd-floorplan-3d: ' + k + ' (' + dev.def.type + ')', err); dev.err = true; dev.state = 'error'; }
       dev.locked = masterOff && !!dev.def.master;
     }
     // Master chip
@@ -2490,7 +2499,12 @@ class GsdFloorplan3d extends HTMLElement {
       this._updateCam(); anim = true;
     }
     let slow = false;
-    for (const k in this._dev) { const d = this._dev[k]; const r = d.tick && d.tick(dt, t); if (r === 'slow') slow = true; else if (r) anim = true; }
+    for (const k in this._dev) {
+      const d = this._dev[k]; if (!d.tick || d.tickErr) continue;
+      let r = false;
+      try { r = d.tick(dt, t); } catch (err) { d.tickErr = true; console.error('gsd-floorplan-3d: ' + k + ' animation', err); }
+      if (r === 'slow') slow = true; else if (r) anim = true;
+    }
     for (const L of this._links || []) if (L.tick(dt, t)) anim = true;
     const now = performance.now();
     if (this._visible && (anim || this._dirty || this._interacting || (slow && now - (this._lastRender || 0) > 44))) {

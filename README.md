@@ -36,7 +36,8 @@ or from the jsDelivr CDN if it isn't found.
 2. In the card editor, click **✏️ Design floor plan**. The designer opens full screen.
 3. Make your plan, either way:
    - **Trace a picture**: *Upload image* → *Set scale* (click both ends of a wall you know, type its length)
-     → *Detect* finds walls and rooms. Fix anything it missed with the tools.
+     → *Check scale* with a second length (another wall, or a doorway — usually 80–90 cm), because an error
+     in one measurement spreads to every room → *Detect* finds walls and rooms. Fix anything it missed with the tools.
    - **Draw it**: *Room* (drag rectangles) → *Plan ▾ → Walls around rooms* → *Door* / *Window* (click a wall).
 4. **＋ Add** furniture and devices. Wall devices (lights, sensors, plugs, AC…) stick to the nearest wall;
    sofas, beds and wardrobes back onto it. Pick each device's entity in the panel on the right.

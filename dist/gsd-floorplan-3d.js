@@ -22,7 +22,7 @@
  * back to cdn.jsdelivr.net.
  * ──────────────────────────────────────────────────────────────────────────── */
 
-const VERSION = '13.0.2';
+const VERSION = '13.0.3';
 const TAG = 'gsd-floorplan-3d';
 const LEGACY_TAGS = ['gsd-floorplan-3d-v12'];
 const THREE_CDN = 'https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js';
@@ -2962,7 +2962,7 @@ class GsdFloorplanDesigner extends HTMLElement {
   }
 
   _setTool(t, place) {
-    this.tool = t; this.placeType = place || null; this._draft = null; this._calib = null;
+    this.tool = t; this.placeType = place || null; this._draft = null; this._calib = null; this._calibMode = t === 'check' ? 'check' : 'set';
     this._root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
     const hints = {
       select: 'Drag things to move them · drag empty space to pan · wheel / pinch to zoom · handles: ⟳ rotate, ◢ resize',
@@ -2971,6 +2971,7 @@ class GsdFloorplanDesigner extends HTMLElement {
       door: 'Click on a wall to add a door', window: 'Click on a wall to add a window',
       place: 'Click where the ' + (place ? TYPES[place].label.toLowerCase() : 'item') + ' goes' + (place && (TYPES[place].mount === 'wall' || TYPES[place].snap) ? ' (near a wall: it sticks to the wall)' : ''),
       calib: 'Click two points on the image whose real distance you know',
+      check: 'Click both ends of a second length you know — a doorway (80–90 cm) or another wall',
     };
     this._hint.textContent = hints[t] || ''; this._hint.classList.toggle('sel', t === 'select');
     this._cv.style.cursor = t === 'select' ? 'default' : 'crosshair';
@@ -3188,7 +3189,7 @@ class GsdFloorplanDesigner extends HTMLElement {
       if (this.tool === 'wall') { this._wallClick(this._wallPt(p), e); return; }
       if (this.tool === 'door' || this.tool === 'window') { this._addOpening(p); return; }
       if (this.tool === 'place') { this._placeItem(p); return; }
-      if (this.tool === 'calib') { this._calibClick(p); return; }
+      if (this.tool === 'calib' || this.tool === 'check') { this._calibClick(p); return; }
       const h = this._hit(p, touch);
       if (h && h.handle) { drag = { mode: 'handle', h: h.handle, p0: p, start: JSON.stringify(this._selObj()) }; return; }
       if (h) {
@@ -3214,7 +3215,7 @@ class GsdFloorplanDesigner extends HTMLElement {
       const p = this._toP(e);
       this._mouse = p; this._noSnap = e.altKey;
       if (this.tool === 'wall' && this._draft) { this._draft.cur = this._wallPt(p, this._draft.pts[this._draft.pts.length - 1]); this._draw(); return; }
-      if (this.tool === 'calib' || this.tool === 'place' || this.tool === 'door' || this.tool === 'window') { this._draw(); }
+      if (this.tool === 'calib' || this.tool === 'check' || this.tool === 'place' || this.tool === 'door' || this.tool === 'window') { this._draw(); }
       if (!drag) {
         if (e.pointerType === 'mouse' && this.tool === 'select') {
           const h = this._hit(p); const hv = h && !h.handle ? h.k + h.i : null;
@@ -3376,20 +3377,53 @@ class GsdFloorplanDesigner extends HTMLElement {
     this._changed(true);
   }
 
+  // Scale from two clicked points. "set" scales the image; "check" measures a
+  // second known length (a single wall's error spreads to every room) and
+  // offers to correct the image — and anything already traced over it.
   _calibClick(p) {
     if (!this._calib) { this._calib = { a: p }; this._draw(); return; }
-    const a = this._calib.a, d = Math.hypot(p.x - a.x, p.y - a.y);
+    const a = this._calib.a, d = Math.hypot(p.x - a.x, p.y - a.y), check = this._calibMode === 'check';
     this._calib.b = p; this._draw();
-    this._askBox(`<p><b>Real distance between the two points</b>\nIn centimetres (e.g. a 3.6 m wall = 360).</p><input type="number" min="1" value="${Math.round(d)}">`, [['Cancel'], ['Scale image', 'pri']]).then((r) => {
+    const done = () => { this._calib = null; this._setTool('select'); };
+    const q = check
+      ? `<p><b>Real length of what you measured</b>\nIn centimetres. A doorway is usually 80–90 cm; a wall or room you know is better.\nOn the plan it measures ${Math.round(d)} cm now.</p><input type="number" min="1" value="">`
+      : `<p><b>Real distance between the two points</b>\nIn centimetres (e.g. a 3.6 m wall = 360).</p><input type="number" min="1" value="${Math.round(d)}">`;
+    this._askBox(q, [['Cancel'], [check ? 'Check' : 'Scale image', 'pri']]).then(async (r) => {
       const real = parseFloat(r.v);
-      if (r.i === 1 && real > 0 && d > 1) {
-        const f = real / d, im = this.L.image;
-        im.x = dzR(a.x + ((im.x || 0) - a.x) * f); im.y = dzR(a.y + ((im.y || 0) - a.y) * f); im.w = dzR(im.w * f); im.h = dzR(im.h * f);
-        this._changed(true); this._fit();
-        this._toast('Image scaled — now draw rooms over it');
+      if (r.i !== 1 || !(real > 0) || d <= 1) { done(); return; }
+      const k = real / d;
+      if (!check) {
+        this._rescale(k, a.x, a.y, false);
+        this._calibRef = { k: 1 };
+        this._toast('Image scaled — check it with a second length:\n“Check scale”, then click both sides of a doorway or another wall', 5500);
+        done(); return;
       }
-      this._calib = null; this._setTool('select');
+      const off = (k - 1) * 100;
+      if (Math.abs(off) < 2) { this._toast('Scale checks out — within ' + Math.abs(off).toFixed(1) + ' %', 3500); done(); return; }
+      const drawn = this.L.rooms.length + this.L.walls.length + this.L.openings.length + this.L.items.length;
+      const r2 = await this._askBox(`<p><b>The scale is ${Math.abs(off).toFixed(1)} % ${off > 0 ? 'too small' : 'too big'}</b>\nMeasured ${Math.round(d)} cm, real ${Math.round(real)} cm.${drawn ? '\nThe rooms, walls and devices drawn over the image move with it.' : ''}\nIf the first length and this one disagree, averaging them is usually closest.</p>`,
+        [['Keep as is'], ['Average both'], ['Use this length', 'pri']]);
+      if (r2.i === 1) this._rescale((1 + k) / 2, a.x, a.y, true);
+      if (r2.i === 2) this._rescale(k, a.x, a.y, true);
+      if (r2.i) this._toast('Scale corrected by ' + (((r2.i === 1 ? (1 + k) / 2 : k) - 1) * 100).toFixed(1) + ' %');
+      done();
     });
+  }
+
+  // Scale the image (and, with all = true, the plan traced over it) about a point.
+  _rescale(f, ax, ay, all) {
+    const L = this.L, im = L.image, P = (x, y) => [dzR(ax + (x - ax) * f), dzR(ay + (y - ay) * f)];
+    if (im) { [im.x, im.y] = P(im.x || 0, im.y || 0); im.w = dzR(im.w * f); im.h = dzR(im.h * f); }
+    if (all) {
+      for (const r0 of L.rooms) {
+        if (r0.points) r0.points = r0.points.map((q) => P(q[0], q[1]));
+        else { [r0.x, r0.y] = P(r0.x, r0.y); r0.w = dzR(r0.w * f); r0.h = dzR(r0.h * f); }
+      }
+      L.walls = L.walls.map((w) => [...P(w[0], w[1]), ...P(w[2], w[3])]);
+      for (const o of L.openings) { [o.x, o.y] = P(o.x, o.y); if (o.w) o.w = dzR(o.w * f); }
+      for (const it of L.items) [it.x, it.y] = P(it.x, it.y);   // furniture keeps its real size
+    }
+    this._changed(true); this._fit();
   }
 
   // ───────── drawing
@@ -3593,7 +3627,7 @@ class GsdFloorplanDesigner extends HTMLElement {
         <div class="btns"><button data-pa="wallsFromRooms">Walls around rooms</button><button data-pa="tpl">Templates…</button></div>
         <h4>Floor-plan image</h4>
         <p>Upload a plan or photo to trace over. Scale it with two points of known distance, then draw rooms and walls on top.</p>
-        <div class="btns"><button data-pa="upload">${im.url ? 'Replace image' : 'Upload image'}</button>${im.url ? '<button data-pa="calib">Set scale</button><button data-pa="selimg">Move / size</button><button data-pa="delimg" class="warn">Remove</button>' : ''}</div>
+        <div class="btns"><button data-pa="upload">${im.url ? 'Replace image' : 'Upload image'}</button>${im.url ? '<button data-pa="calib">Set scale</button><button data-pa="check">Check scale</button><button data-pa="selimg">Move / size</button><button data-pa="delimg" class="warn">Remove</button>' : ''}</div>
         ${im.url ? `<label class="f"><span>Opacity</span><input data-k="img.opacity" type="range" min="0.1" max="1" step="0.05" value="${im.opacity != null ? im.opacity : 0.6}"></label>
           ${chk('img.locked', 'Lock image', im.locked)}${chk('img.show3d', 'Show on 3D floor', im.show3d)}
           <div class="row2">${fld('img.w', 'W', im.w, 'number')}${fld('img.h', 'H', im.h, 'number')}</div>
@@ -3650,7 +3684,7 @@ class GsdFloorplanDesigner extends HTMLElement {
     } else if (s.k === 'image') {
       h += `<div class="big">🖼 Floor-plan image</div><p>Drag to move · drag the corner handle to resize.</p>
         <div class="row2">${fld('img.x', 'X', o.x || 0, 'number')}${fld('img.y', 'Y', o.y || 0, 'number')}${fld('img.w', 'W', o.w, 'number')}${fld('img.h', 'H', o.h, 'number')}</div>
-        <div class="btns"><button data-pa="calib">Set scale</button><button data-pa="lockimg">Lock</button></div>`;
+        <div class="btns"><button data-pa="calib">Set scale</button><button data-pa="check">Check scale</button><button data-pa="lockimg">Lock</button></div>`;
     }
     this._pnl.innerHTML = h + Object.values(this._dls || {}).join('');
     const ne = this._pnl.querySelector('.noent'); if (ne) ne.addEventListener('change', () => { this._noEnt = ne.checked; });
@@ -3749,7 +3783,7 @@ class GsdFloorplanDesigner extends HTMLElement {
       return;
     }
     if (a === 'upload') { this._sr.querySelector('.fimg').click(); return; }
-    if (a === 'calib') { if (!L.image || !L.image.url) return; this._setTool('calib'); return; }
+    if (a === 'calib' || a === 'check') { if (!L.image || !L.image.url) return; this._setTool(a); return; }
     if (a === 'detauto') { this._det = Object.assign(this._det || {}, { thr: null }); this._panel(); return; }
     if (a === 'detect') { this._detect(); return; }
     if (a === 'selimg') { if (L.image) { L.image.locked = false; this.sel = { k: 'image' }; this._panel(); this._draw(); } return; }
